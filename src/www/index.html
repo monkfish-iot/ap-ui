@@ -54,6 +54,15 @@ body { margin: 0; padding: 0; height: 100vh; display: flex; flex-direction: colu
             </div>
         </div>
 
+        <!-- ①.2 内网穿透（xfrpc）状态 —— 仅开启时由 JS 显示 -->
+        <div class="card shadow-sm mb-3 d-none" id="xfrpcCard">
+            <div class="card-header d-flex justify-content-between align-items-center">
+                <span><i class="fas fa-link me-1"></i>内网穿透（xfrpc）</span>
+                <span class="small text-muted" id="xfrpcServer"></span>
+            </div>
+            <div class="card-body py-2 d-flex flex-wrap align-items-center gap-2 small" id="xfrpcBody"></div>
+        </div>
+
         <!-- ② 射频状态（每张卡一个子卡片） -->
         <div class="row g-2 mb-3" id="radioRow"></div>
 
@@ -311,6 +320,33 @@ body { margin: 0; padding: 0; height: 100vh; display: flex; flex-direction: colu
         if (el.footerInfo)  Layout.setFooterInfo('板型：' + (sys.board || '-'));
     }
 
+    /* 内网穿透（xfrpc）状态卡 —— present=false 时整卡隐藏（未开启不占位） */
+    function renderXfrpc(x) {
+        var card = document.getElementById('xfrpcCard');
+        if (!card) return;
+
+        x = x || {};
+        var loader = x.loader || {}, xp = x.xfrpc || {};
+        var show = x.present === true;
+        card.classList.toggle('d-none', !show);
+        if (!show) return;
+
+        function pill(name, p) {
+            return (p && p.running)
+                ? '<span class="badge bg-success"><i class="fas fa-circle-check me-1"></i>' + name + ' 运行中</span>' +
+                  '<span class="text-muted">PID ' + Layout.esc(p.pid || '-') + '</span>'
+                : '<span class="badge bg-danger"><i class="fas fa-circle-xmark me-1"></i>' + name + ' 未运行</span>';
+        }
+
+        document.getElementById('xfrpcBody').innerHTML =
+            pill('xfrpc_loader', loader) + pill('xfrpc', xp) +
+            (x.enabled_boot ? '<span class="badge bg-secondary">开机自启</span>' : '');
+
+        var s = x.server || {};
+        document.getElementById('xfrpcServer').textContent =
+            '服务器 ' + (s.protocol || 'https') + '://' + (s.ip || '-') + ':' + (s.port || '-');
+    }
+
     /* 渲染射频卡 —— 数据源是 iwinfo info（直接 ubus call 绕过 mk.*）*/
     function renderRadios(infoList) {
         infoList = infoList || [];
@@ -394,6 +430,7 @@ body { margin: 0; padding: 0; height: 100vh; display: flex; flex-direction: colu
             renderKPI(d.system || {});
             computeTraffic(d.traffic || {});
             drawTraffic();
+            renderXfrpc(d.xfrpc);
             el.pageMuted.textContent = '最后刷新：' + new Date().toLocaleTimeString();
         } catch (e) {
             /* 轮询失败静默，保留上一帧 */

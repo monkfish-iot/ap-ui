@@ -78,6 +78,15 @@ body { margin: 0; padding: 0; height: 100vh; display: flex; flex-direction: colu
                 <!-- 已上传镜像信息 -->
                 <div id="imgInfo" class="d-none mb-3"></div>
 
+                <!-- 配置保留选项 -->
+                <div class="form-check mb-3">
+                    <input class="form-check-input" type="checkbox" id="noKeepConfig">
+                    <label class="form-check-label" for="noKeepConfig">
+                        不保留配置（恢复出厂设置）
+                        <span class="text-muted small ms-1">默认保留当前网络、无线等配置</span>
+                    </label>
+                </div>
+
                 <!-- 操作按钮 -->
                 <div class="d-flex gap-2">
                     <button class="btn btn-primary btn-sm" id="verifyBtn" disabled><i class="fas fa-check me-1"></i>检查镜像</button>
@@ -110,6 +119,7 @@ body { margin: 0; padding: 0; height: 100vh; display: flex; flex-direction: colu
                 <ul class="mb-3">
                     <li>设备将在 <span class="text-danger fw-bold">30-120 秒内重启</span>，期间网络中断</li>
                     <li>刷写 <span class="text-danger fw-bold">失败可能导致设备变砖</span>，需串口恢复</li>
+                    <li id="flashKeepHint">将<span class="fw-bold text-success">保留当前配置</span>升级</li>
                     <li>建议先 <span class="fw-bold">备份配置文件</span></li>
                 </ul>
                 <div class="alert alert-warning small">
@@ -383,6 +393,12 @@ body { margin: 0; padding: 0; height: 100vh; display: flex; flex-direction: colu
     /* ---- flash ---- */
     function openFlashModal() {
         $('flashConfirm').value = '';
+        var hint = $('flashKeepHint');
+        if ($('noKeepConfig').checked) {
+            hint.innerHTML = '将<span class="fw-bold text-danger">不保留配置（恢复出厂设置）</span>升级';
+        } else {
+            hint.innerHTML = '将<span class="fw-bold text-success">保留当前配置</span>升级';
+        }
         var el = document.getElementById('flashModal');
         if (window.bootstrap) { new bootstrap.Modal(el).show(); }
         else { el.classList.add('show'); el.style.display = 'block'; }
@@ -396,8 +412,10 @@ body { margin: 0; padding: 0; height: 100vh; display: flex; flex-direction: colu
         var v = $('flashConfirm').value.trim();
         if (v !== 'FLASH') { showError('请输入 FLASH 确认'); return; }
 
+        var keep = $('noKeepConfig').checked ? 0 : 1;
+
         $('flashConfirmBtn').disabled = true;
-        API.call('mk.apupgrade', 'flash', { confirm: 'FLASH', keep: 1 }).then(function (res) {
+        API.call('mk.apupgrade', 'flash', { confirm: 'FLASH', keep: keep }).then(function (res) {
             $('flashConfirmBtn').disabled = false;
             closeModal('flashModal');
             if (!res || res.error) { showError((res && res.error) || '升级失败'); return; }

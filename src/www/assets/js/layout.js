@@ -5,8 +5,8 @@
  * 业务页面只放占位容器，调用 Layout.mount(当前文件名) 即可装配。
  *
  * 与 wrthub-ui 不同：
- *   · 侧边栏为一级菜单平铺（运行信息 / 网络设置 / 无线信息 / 固件升级 / 系统日志 / 退出），
- *     无手风琴二级菜单。
+ *   · 侧边栏为一级菜单平铺（运行信息 / 网络设置 / 无线信息 / 在线用户 / 固件升级 / 系统日志 / 退出），
+ *     无手风琴二级菜单。在线用户为条件入口，仅 WEBAUTHD 启用时显示。
  *   · 不需要 buildNetworkGroup() 动态注入网络组项。
  *
  * 支持的区域容器 id：whNavbar / whSidebar / whFooter
@@ -17,6 +17,9 @@ const Layout = {
         { id: 'whSidebar', file: 'sidebar.html' },
         { id: 'whFooter', file: 'footer.html' }
     ],
+
+    /* null = 未知（接口不可用），true/false = mk.apportal enabled 结果 */
+    webauthdEnabled: null,
 
     esc(s) {
         return String(s === null || s === undefined ? '' : s)
@@ -36,7 +39,25 @@ const Layout = {
             a.classList.toggle('active', a.getAttribute('data-nav') === active);
         });
 
+        await this.applyConditionalNav();
         this.bind();
+    },
+
+    /* WEBAUTHD 启用时才显示「运行参数」「在线用户」入口 */
+    async applyConditionalNav() {
+        var ids = ['navWebauthdParams', 'navPortalUsers'];
+        var items = ids.map(function (id) { return document.getElementById(id); }).filter(Boolean);
+        if (!items.length) return;
+
+        try {
+            var d = await API.call('mk.apportal', 'enabled', {});
+            this.webauthdEnabled = !!(d && d.enabled === true);
+        } catch (e) {
+            this.webauthdEnabled = null;
+        }
+
+        if (this.webauthdEnabled === true)
+            items.forEach(function (el) { el.classList.remove('d-none'); });
     },
 
     bind() {

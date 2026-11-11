@@ -1,0 +1,285 @@
+<!-- SPDX-FileCopyrightText: 2026 Monkfish IoT -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>云平台 - AP 管理</title>
+<link href="assets/css/bootstrap.min.css" rel="stylesheet">
+<link href="assets/css/all.min.css" rel="stylesheet">
+<link href="assets/css/wrthub.css" rel="stylesheet">
+<style>
+body { margin: 0; padding: 0; height: 100vh; display: flex; flex-direction: column; }
+#app  { flex: 1 1 auto; display: flex; min-height: 0; }
+.main { flex: 1 1 auto; overflow-y: auto; padding: 0.9rem; }
+</style>
+</head>
+<body>
+
+<header id="whNavbar"></header>
+<div id="app">
+    <aside id="whSidebar"></aside>
+    <main class="main">
+
+        <!-- Toast 容器 -->
+        <div id="toastContainer" class="position-fixed top-0 end-0 p-3" style="z-index:11;"></div>
+
+        <!-- 页面标题 -->
+        <div class="d-flex justify-content-between align-items-center mb-3">
+            <h6 class="mb-0"><i class="fas fa-cloud me-1"></i>云平台</h6>
+            <div class="text-muted small" id="pageMuted">-</div>
+        </div>
+
+        <!-- 错误 / 成功提示 -->
+        <div id="errBox" class="alert alert-danger small d-none"></div>
+        <div id="succBox" class="alert alert-success small d-none"></div>
+
+        <!-- ① 连接状态 -->
+        <div class="card shadow-sm mb-3">
+            <div class="card-header d-flex justify-content-between align-items-center">
+                <span><i class="fas fa-plug-circle-check me-1"></i>连接状态</span>
+                <span class="badge bg-secondary d-none" id="restartBadge"><i class="fas fa-spinner fa-spin me-1"></i>重启生效中…</span>
+            </div>
+            <div class="card-body py-2" id="curState">
+                <div class="text-center text-muted small py-2">加载中…</div>
+            </div>
+        </div>
+
+        <!-- ② 服务器配置 -->
+        <div class="card shadow-sm mb-3">
+            <div class="card-header">
+                <i class="fas fa-server me-1"></i>云平台服务器配置（xfrpc_loader）
+            </div>
+            <div class="card-body">
+                <div class="row g-3">
+                    <div class="col-md-6">
+                        <label class="form-label small fw-semibold">服务器域名</label>
+                        <input type="text" class="form-control form-control-sm" id="fName" maxlength="64" placeholder="例如 cloud.example.com">
+                        <div class="form-text small text-muted">域名优先级高于 IP；与 IP 至少填写一项</div>
+                    </div>
+                    <div class="col-md-6">
+                        <label class="form-label small fw-semibold">服务器 IP（可选）</label>
+                        <input type="text" class="form-control form-control-sm" id="fIp" placeholder="例如 x.x.x.x">
+                        <div class="form-text small text-muted">未配置域名时使用 IP 直连</div>
+                    </div>
+                    <div class="col-md-6">
+                        <label class="form-label small fw-semibold">端口</label>
+                        <input type="number" class="form-control form-control-sm" id="fPort" min="1" max="65535" value="6999">
+                        <div class="form-text small text-muted">云平台设备服务端口，默认 6999</div>
+                    </div>
+                    <div class="col-md-6">
+                        <label class="form-label small fw-semibold">协议</label>
+                        <select class="form-select form-select-sm" id="fProtocol">
+                            <option value="https">https（推荐）</option>
+                            <option value="http">http</option>
+                        </select>
+                        <div class="form-text small text-muted">与云平台设备服务（设备端口 6999）的协议保持一致</div>
+                    </div>
+                    <div class="col-md-6">
+                        <label class="form-label small fw-semibold">本地上报接口（只读）</label>
+                        <input type="text" class="form-control form-control-sm" id="fLocalIf" readonly>
+                        <div class="form-text small text-muted">join 注册时上报的接口与 IP/MAC 来源</div>
+                    </div>
+                </div>
+
+                <!-- 按钮 -->
+                <div class="d-flex gap-2 mt-3">
+                    <button class="btn btn-primary btn-sm" id="saveBtn"><i class="fas fa-save me-1"></i>保存并生效</button>
+                    <button class="btn btn-outline-secondary btn-sm" id="resetBtn"><i class="fas fa-rotate-left me-1"></i>重置</button>
+                </div>
+            </div>
+        </div>
+
+        <!-- ③ 说明 -->
+        <div class="card shadow-sm">
+            <div class="card-header">
+                <i class="fas fa-circle-info me-1"></i>说明
+            </div>
+            <div class="card-body small text-muted">
+                <ul class="mb-0 ps-3">
+                    <li>保存后自动重启 xfrpc_loader 服务生效：重新生成运行配置并按新地址发起 join 注册，<span class="text-warning">仅重建云隧道，不影响 Wi-Fi 与本机访问</span>。</li>
+                    <li>域名/IP/端口/协议必须与云平台 frps_helper 的设备服务端口（默认 6999，TLS）一致，否则设备无法上线。</li>
+                    <li>「连接状态」中 xfrpc 进程未运行属正常场景：直连模式（frpc_mode=0）下不建隧道，仅按周期向云平台上报状态。</li>
+                </ul>
+            </div>
+        </div>
+
+    </main>
+</div>
+<footer id="whFooter"></footer>
+
+<script src="assets/js/bootstrap.bundle.min.js"></script>
+<script src="assets/js/api.js"></script>
+<script src="assets/js/layout.js"></script>
+<script>
+(function () {
+    'use strict';
+
+    var $ = function (id) { return document.getElementById(id); };
+    var state = null;   /* info 返回缓存 */
+
+    var el = {
+        errBox: document.getElementById('errBox'),
+        succBox: document.getElementById('succBox'),
+        toastContainer: document.getElementById('toastContainer'),
+        pageMuted: document.getElementById('pageMuted'),
+        curState: document.getElementById('curState'),
+        restartBadge: document.getElementById('restartBadge'),
+        fName: document.getElementById('fName'),
+        fIp: document.getElementById('fIp'),
+        fPort: document.getElementById('fPort'),
+        fProtocol: document.getElementById('fProtocol'),
+        fLocalIf: document.getElementById('fLocalIf'),
+        saveBtn: document.getElementById('saveBtn'),
+        resetBtn: document.getElementById('resetBtn')
+    };
+
+    function showError(msg) {
+        if (!msg) { el.errBox.classList.add('d-none'); el.errBox.textContent = ''; return; }
+        el.errBox.textContent = msg;
+        el.errBox.classList.remove('d-none');
+    }
+    function showSuccess(msg) {
+        if (!msg) { el.succBox.classList.add('d-none'); el.succBox.textContent = ''; return; }
+        el.succBox.textContent = msg;
+        el.succBox.classList.remove('d-none');
+        setTimeout(function () { el.succBox.classList.add('d-none'); }, 5000);
+    }
+    function showToast(msg, type) {
+        type = type || 'info';
+        var c = el.toastContainer;
+        var div = document.createElement('div');
+        div.className = 'toast align-items-center text-bg-' + type + ' border-0 show';
+        div.innerHTML = '<div class="d-flex"><div class="toast-body small">' + Layout.esc(msg) + '</div>' +
+            '<button type="button" class="btn-close btn-close-white me-2 m-auto" data-bs-dismiss="toast"></button></div>';
+        c.appendChild(div);
+        setTimeout(function () { div.remove(); }, 4000);
+    }
+
+    /* ---- 初始化 ---- */
+    async function init() {
+        await Layout.mount('cloud.html');
+        loadInfo();
+        el.saveBtn.addEventListener('click', onSave);
+        el.resetBtn.addEventListener('click', loadInfo);
+    }
+
+    /* ---- 加载当前配置与状态 ---- */
+    function loadInfo() {
+        showError(null);
+        API.call('mk.apcloud', 'info', {}).then(function (res) {
+            if (!res || res.error) {
+                el.curState.innerHTML = '<div class="text-center text-muted small py-2">无法读取云平台配置</div>';
+                showError((res && res.error) || '无法读取云平台配置');
+                return;
+            }
+            state = res;
+            renderStatus(res);
+            fillForm(res);
+        }).catch(function (err) {
+            el.curState.innerHTML = '<div class="text-center text-muted small py-2">加载失败</div>';
+            showError('加载失败：' + err);
+        });
+    }
+
+    /* ---- 渲染连接状态 ---- */
+    function renderStatus(d) {
+        var st = d.status || {};
+
+        var runBadge = st.loader_running
+            ? '<span class="badge bg-success">服务运行中 <span class="font-monospace">PID ' + Layout.esc(st.loader_pid) + '</span></span>'
+            : '<span class="badge bg-danger">服务未运行</span>';
+        var bootBadge = st.boot_enabled
+            ? '<span class="badge bg-secondary">开机自启</span>'
+            : '<span class="badge bg-warning text-dark">未设自启</span>';
+        var tunnelBadge = st.xfrpc_running
+            ? '<span class="badge bg-success">隧道已建立</span>'
+            : '<span class="badge bg-secondary">无隧道（直连模式属正常）</span>';
+        var serverCell = st.server_display
+            ? '<span class="font-monospace">' + Layout.esc(st.server_display) + '</span>'
+            : '<span class="text-warning">未配置</span>';
+
+        el.curState.innerHTML =
+            '<div class="d-flex flex-wrap align-items-center gap-3 small py-1">' +
+                '<div><span class="text-muted me-1">服务状态</span>' + runBadge + ' ' + bootBadge + '</div>' +
+                '<div><span class="text-muted me-1">云隧道</span>' + tunnelBadge + '</div>' +
+                '<div><span class="text-muted me-1">当前服务器</span>' + serverCell + '</div>' +
+            '</div>';
+
+        el.pageMuted.textContent = st.server_display ? ('已对接 ' + st.server_display) : '未对接云平台';
+    }
+
+    /* ---- 填充表单 ---- */
+    function fillForm(d) {
+        var cfg = d.config || {};
+        el.fName.value = cfg.server_name || '';
+        el.fIp.value = cfg.server_ip || '';
+        el.fPort.value = cfg.server_port || '6999';
+        el.fProtocol.value = (cfg.protocol === 'http') ? 'http' : 'https';
+        el.fLocalIf.value = cfg.local_if || 'br-lan';
+    }
+
+    /* ---- 前端校验（后端仍有同口径校验兜底） ---- */
+    function validateForm() {
+        var name = el.fName.value.trim();
+        var ip = el.fIp.value.trim();
+        var port = parseInt(el.fPort.value, 10);
+
+        if (name === '' && ip === '')
+            return '域名与 IP 至少填写一项';
+        if (name !== '') {
+            if (name.length > 64)
+                return '域名长度不能超过 64 字符';
+            if (!/^[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?)*$/.test(name))
+                return '域名格式不正确（仅允许字母、数字、点、连字符）';
+        }
+        if (ip !== '' && !/^[0-9]{1,3}(\.[0-9]{1,3}){3}$/.test(ip))
+            return 'IP 地址格式不正确';
+        if (!(port >= 1 && port <= 65535))
+            return '端口需在 1 - 65535 之间';
+
+        return { server_name: name, server_ip: ip, server_port: '' + port, protocol: el.fProtocol.value };
+    }
+
+    /* ---- 保存 ---- */
+    function onSave() {
+        showError(null);
+        showSuccess(null);
+
+        var v = validateForm();
+        if (typeof v === 'string') { showError(v); return; }
+
+        el.saveBtn.disabled = true;
+        el.saveBtn.innerHTML = '<i class="fas fa-spinner fa-spin me-1"></i>保存中...';
+
+        API.call('mk.apcloud', 'save', v).then(function (res) {
+            el.saveBtn.disabled = false;
+            el.saveBtn.innerHTML = '<i class="fas fa-save me-1"></i>保存并生效';
+
+            if (!res || res.error) {
+                showError((res && res.error) || '保存失败');
+                return;
+            }
+
+            showSuccess(res.message || '云平台配置已保存');
+            showToast('配置已写入，服务重启中…', 'success');
+            el.restartBadge.classList.remove('d-none');
+
+            /* 服务重启后刷新状态 */
+            setTimeout(function () {
+                el.restartBadge.classList.add('d-none');
+                loadInfo();
+            }, 4000);
+        }).catch(function (err) {
+            el.saveBtn.disabled = false;
+            el.saveBtn.innerHTML = '<i class="fas fa-save me-1"></i>保存并生效';
+            showError('请求失败：' + err);
+        });
+    }
+
+    init();
+})();
+</script>
+</body>
+</html>

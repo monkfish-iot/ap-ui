@@ -310,6 +310,90 @@ function info() {
     };
 }
 
+/* 轻量开关查询：只读 uci base.enabled，供侧栏决定是否显示「在线用户」入口。
+ * 不查进程 / ubus 对象，避免每个页面加载都触发 system() 调用。 */
+function webauthdEnabled() {
+    let base = uciSectionByType('webauthd', 'base');
+    return {
+        enabled: (base.found === true && strOf(base.values.enabled) === '1')
+    };
+}
+
+/* ================= 全部运行参数（只读，密钥脱敏） ================= */
+
+/* 密钥/密码类选项：只回「是否已设置」，永不回明文。
+ * password_type 是算法类型（plain/md5），不是密钥本身，保留原值。 */
+function isSecretKey(k) {
+    let lower = lc(k);
+    if (lower === 'password_type' || lower === 'passwd_type')
+        return false;
+    if (match(lower, /secret/) !== null) return true;
+    if (match(lower, /passw/) !== null) return true;
+    if (match(lower, /passphrase/) !== null) return true;
+    if (match(lower, /token/) !== null) return true;
+    if (match(lower, /(^|_)key$/) !== null) return true;
+    return false;
+}
+
+/* 读取 /etc/config/webauthd 全部分段与选项，保留数组型选项（白名单等）。
+ * 仅返回显式写入 UCI 的项；未列出的项由 webauthd 使用编译内置默认值。 */
+function collectAllConfig() {
+    let sections = [];
+    try {
+        let cur = uci.cursor();
+        if (!cur.load('webauthd'))
+            return sections;
+
+        let all = cur.get_all('webauthd');
+        if (type(all) !== 'object')
+            return sections;
+
+        let names = keys(all);
+        for (let i = 0; i < length(names); i++) {
+            let sec = all[names[i]];
+            if (type(sec) !== 'object') continue;
+
+            let options = [];
+            let ks = keys(sec);
+            for (let j = 0; j < length(ks); j++) {
+                let k = ks[j];
+                if (k === '.type' || k === '.name' || k === '.index' || k === '.anonymous')
+                    continue;
+
+                let val = sec[k];
+                if (isSecretKey(k)) {
+                    push(options, { name: k, secret: true, set: (strOf(val) !== '') });
+                } else if (type(val) === 'array') {
+                    push(options, { name: k, array: true, value: val });
+                } else {
+                    push(options, { name: k, value: strOf(val) });
+                }
+            }
+
+            push(sections, {
+                name: names[i],
+                type: sec['.type'],
+                anonymous: (sec['.anonymous'] === true),
+                options: options
+            });
+        }
+    } catch (e) { }
+
+    return sections;
+}
+
+function params() {
+    let inf = info();
+    return {
+        config: {
+            file: '/etc/config/webauthd',
+            sections: collectAllConfig()
+        },
+        status: inf.status,
+        read_only: true
+    };
+}
+
 function guarded(fn) {
     try { return fn(); }
     catch (e) { return { error: (type(e) === 'object') ? e.message : ('' + e) }; }
@@ -318,6 +402,12 @@ function guarded(fn) {
 const methods = {
     info: {
         call: function() { return guarded(function() { return info(); }); }
+    },
+    enabled: {
+        call: function() { return guarded(function() { return webauthdEnabled(); }); }
+    },
+    params: {
+        call: function() { return guarded(function() { return params(); }); }
     }
 };
 

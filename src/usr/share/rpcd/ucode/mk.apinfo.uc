@@ -18,7 +18,10 @@
  *   radios:  [ { index, device, channel, bandwidth, txpower, noise,
  *                link_quality, link_quality_max, ssid, encryption,
  *                client_count } ],
- *   clients: [ { mac, signal, quality, rate, connected } ]
+ *   clients: [ { mac, signal, quality, rate, connected } ],
+ *   xfrpc:   { present, enabled_boot,
+ *              loader: { running, pid }, xfrpc: { running, pid },
+ *              server: { protocol, ip, port } }   // 内网穿透状态
  * }
  */
 
@@ -329,6 +332,72 @@ function collectSystem() {
 }
 
 /* =============================================================
+ * xfrpc_loader / xfrpc（内网穿透）
+ * ============================================================= */
+
+/* ps -wwww 里按命令行特征找进程。
+ * 特征用「命令名 + 空格 + 参数」形式，避免误匹配：
+ *   loader 是 /usr/bin/xfrpc_loader，xfrpc 是 "xfrpc -f -c ..."；
+ *   popen 自身的 "sh -c ps" 行不含这些词。 */
+function findProc(needle) {
+	let out = shOut('ps -wwww 2>/dev/null');
+	let lines = split(out, '\n');
+	for (let i = 0; i < length(lines); i++) {
+		if (match(lines[i], needle) === null)
+			continue;
+		let f = split(trim(lines[i]), /[[:space:]]+/);
+		if (length(f) < 1)
+			continue;
+		return { running: true, pid: f[0] };
+	}
+	return { running: false, pid: '' };
+}
+
+/* 开机自启：/etc/rc.d/ 下是否存在 S??<name> 启动链接。
+ * 注意：ucode 的 match() 第二参传「字符串」是全等比较（非子串查找），
+ * 故 S 前缀用正则字面量，服务名用 index() 做子串查找。 */
+function bootEnabled(name) {
+	let out = shOut('ls /etc/rc.d/ 2>/dev/null');
+	let lines = split(out, '\n');
+	for (let i = 0; i < length(lines); i++) {
+		let line = trim(lines[i]);
+		if (match(line, /^S[0-9]/) === null)
+			continue;
+		if (index(line, name) === null)
+			continue;
+		return true;
+	}
+	return false;
+}
+
+/* 状态汇总。注意：只读 uci 的 main 段服务器地址三项，
+ * 不碰 /tmp/xfrpc_loader.json（内含 auth.default_password，禁止下发前端）。 */
+function collectXfrpc() {
+	let loader = findProc(/xfrpc_loader/);
+	let xfrpc  = findProc(/xfrpc -f/);
+	let boot   = bootEnabled('xfrpc_loader');
+
+	let server = {};
+	try {
+		let cur = uci.cursor();
+		server = {
+			protocol: cur.get('xfrpc_loader', 'main', 'protocol') || 'https',
+			ip:       cur.get('xfrpc_loader', 'main', 'server_ip') || '',
+			port:     cur.get('xfrpc_loader', 'main', 'server_port') || ''
+		};
+	} catch (e) { server = {}; }
+
+	return {
+		/* 是否「开启」：开机自启，或当前任一进程在跑 —— 前端据此决定是否显示状态卡 */
+		present: (boot === true || loader.running === true || xfrpc.running === true),
+		enabled_boot: boot,
+		loader: loader,
+		xfrpc: xfrpc,
+		server: server
+	};
+}
+
+/* =============================================================
  * 汇总
  * ============================================================= */
 
@@ -338,7 +407,8 @@ function overview() {
 		network: collectNetwork(),
 		traffic: collectTraffic(),
 		radios:  collectRadios(),
-		clients: collectClients()
+		clients: collectClients(),
+		xfrpc:   collectXfrpc()
 	};
 }
 
