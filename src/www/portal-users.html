@@ -1,0 +1,469 @@
+<!-- SPDX-FileCopyrightText: 2026 Monkfish IoT -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>在线用户 - AP 管理</title>
+<link href="assets/css/bootstrap.min.css" rel="stylesheet">
+<link href="assets/css/all.min.css" rel="stylesheet">
+<link href="assets/css/monkfish.css" rel="stylesheet">
+<style>
+body { margin: 0; padding: 0; height: 100vh; display: flex; flex-direction: column; }
+#app  { flex: 1 1 auto; display: flex; min-height: 0; }
+.main { flex: 1 1 auto; overflow-y: auto; padding: 0.9rem; }
+.user-table td { white-space: nowrap; }
+.dl-tight dt, .dl-tight dd { padding-top: 0.2rem; padding-bottom: 0.2rem; }
+.dl-tight dd { margin-bottom: 0; word-break: break-all; }
+</style>
+</head>
+<body>
+
+<header id="whNavbar"></header>
+<div id="app">
+    <aside id="whSidebar"></aside>
+    <main class="main">
+
+        <div id="toastContainer" class="position-fixed top-0 end-0 p-3" style="z-index:11;"></div>
+
+        <div class="d-flex justify-content-between align-items-center mb-3 flex-wrap gap-2">
+            <h6 class="mb-0">
+                <i class="fas fa-users me-1"></i>在线用户
+                <span class="badge bg-secondary ms-1" id="userCountBadge">-</span>
+            </h6>
+            <div class="d-flex align-items-center gap-2 flex-wrap">
+                <span class="text-muted small">读取于 <span id="updatedAt">-</span></span>
+                <div class="form-check form-check-inline mb-0">
+                    <input class="form-check-input" type="checkbox" id="autoRefreshChk" checked>
+                    <label class="form-check-label small" for="autoRefreshChk">自动刷新（5 秒）</label>
+                </div>
+                <div class="form-check form-check-inline mb-0">
+                    <input class="form-check-input" type="checkbox" id="showAllChk">
+                    <label class="form-check-label small" for="showAllChk"
+                           title="包括认证中、下线中等非在线会话">显示全部状态</label>
+                </div>
+                <button class="btn btn-outline-secondary btn-sm" id="refreshBtn">
+                    <i class="fas fa-arrows-rotate me-1"></i>刷新
+                </button>
+            </div>
+        </div>
+
+        <div id="errBox" class="alert alert-danger small d-none"></div>
+        <div id="disabledBox" class="alert alert-warning small d-none"></div>
+        <div class="alert alert-secondary py-2 small mb-2">
+            数据来自 <code>webauthd.session list_users</code>（服务端分页）。
+            默认仅显示在线条目（已认证 / 免认证）；勾选「显示全部状态」可查看该页全部会话。
+            「详情」查看完整会话字段；「下线」调用 <code>webauthd.session drop_user</code>（按会话 ID），
+            属异步处理，列表稍后自动刷新。
+        </div>
+
+        <div class="card shadow-sm">
+            <div class="card-header bg-white py-2 d-flex justify-content-between align-items-center flex-wrap gap-2">
+                <div class="d-flex align-items-center gap-2">
+                    <select class="form-select form-select-sm" id="pageSizeSel" style="width:auto;">
+                        <option value="10">每页 10</option>
+                        <option value="20" selected>每页 20</option>
+                        <option value="50">每页 50</option>
+                    </select>
+                    <span class="small text-muted" id="pageInfo">-</span>
+                </div>
+                <div class="btn-group btn-group-sm">
+                    <button class="btn btn-outline-secondary" id="prevBtn"><i class="fas fa-chevron-left"></i></button>
+                    <button class="btn btn-outline-secondary" id="nextBtn"><i class="fas fa-chevron-right"></i></button>
+                </div>
+            </div>
+            <div class="table-responsive">
+                <table class="table table-sm table-hover align-middle mb-0 user-table">
+                    <thead class="table-light">
+                        <tr>
+                            <th>用户名</th>
+                            <th>状态</th>
+                            <th>IP 地址</th>
+                            <th>MAC 地址</th>
+                            <th>会话时长</th>
+                            <th class="text-end">累计流量（入 / 出）</th>
+                            <th class="text-end" style="width:130px;">操作</th>
+                        </tr>
+                    </thead>
+                    <tbody id="userTbody">
+                        <tr><td colspan="7" class="text-center text-muted small py-3">加载中…</td></tr>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+
+        <div class="small text-muted mt-2">
+            提示：在线用户页仅在 WEBAUTHD 已启用时出现在左侧菜单；「下线」为异步处理，操作后列表会自动刷新。
+        </div>
+
+    </main>
+</div>
+<footer id="whFooter"></footer>
+
+<!-- 下线确认 -->
+<div class="modal fade" id="dropModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered modal-sm">
+        <div class="modal-content">
+            <div class="modal-header py-2">
+                <h6 class="modal-title">强制下线</h6>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="关闭"></button>
+            </div>
+            <div class="modal-body small">
+                确认将用户 <strong id="dropWho">-</strong>（<span id="dropIp">-</span>）强制下线？
+                <br><span class="text-muted">下线为异步处理，稍后会自动刷新列表。</span>
+            </div>
+            <div class="modal-footer py-2">
+                <button type="button" class="btn btn-outline-secondary btn-sm" data-bs-dismiss="modal">取消</button>
+                <button type="button" class="btn btn-danger btn-sm" id="dropOkBtn">强制下线</button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- 会话详情 -->
+<div class="modal fade" id="detailModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered modal-lg">
+        <div class="modal-content">
+            <div class="modal-header py-2">
+                <h6 class="modal-title"><i class="fas fa-circle-info me-1"></i>会话详情</h6>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="关闭"></button>
+            </div>
+            <div class="modal-body">
+                <dl class="row mb-0 dl-tight" id="detailBody"></dl>
+            </div>
+            <div class="modal-footer py-2">
+                <button type="button" class="btn btn-outline-secondary btn-sm" data-bs-dismiss="modal">关闭</button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script src="assets/js/bootstrap.bundle.min.js"></script>
+<script src="assets/js/api.js"></script>
+<script src="assets/js/layout.js"></script>
+<script src="assets/js/app.js"></script>
+<script>
+(function () {
+    'use strict';
+
+    var STATUS = {
+        1: { text: '新发现', cls: 'bg-secondary' },
+        2: { text: '认证中', cls: 'bg-warning text-dark' },
+        3: { text: '已认证', cls: 'bg-success' },
+        4: { text: '已结束', cls: 'bg-dark' },
+        5: { text: '免认证', cls: 'bg-info text-dark' },
+        6: { text: '下线中', cls: 'bg-secondary' }
+    };
+
+    var el = {
+        errBox:       document.getElementById('errBox'),
+        disabledBox:  document.getElementById('disabledBox'),
+        userTbody:    document.getElementById('userTbody'),
+        userCountBadge: document.getElementById('userCountBadge'),
+        updatedAt:    document.getElementById('updatedAt'),
+        pageInfo:     document.getElementById('pageInfo'),
+        prevBtn:      document.getElementById('prevBtn'),
+        nextBtn:      document.getElementById('nextBtn'),
+        refreshBtn:   document.getElementById('refreshBtn'),
+        autoRefreshChk: document.getElementById('autoRefreshChk'),
+        showAllChk:   document.getElementById('showAllChk'),
+        pageSizeSel:  document.getElementById('pageSizeSel'),
+        dropWho:      document.getElementById('dropWho'),
+        dropIp:       document.getElementById('dropIp'),
+        dropOkBtn:    document.getElementById('dropOkBtn'),
+        detailBody:   document.getElementById('detailBody')
+    };
+
+    var state = {
+        page: 1,
+        pageSize: 20,
+        total: 0,
+        authed: 0,
+        users: [],
+        busy: false,
+        timer: null,
+        dropping: null
+    };
+
+    var dropModal = null;
+    var detailModal = null;
+
+    function esc(s) {
+        return String(s === null || s === undefined ? '' : s)
+            .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    }
+
+    function showErr(msg) {
+        if (!msg) { el.errBox.classList.add('d-none'); el.errBox.textContent = ''; return; }
+        el.errBox.textContent = msg;
+        el.errBox.classList.remove('d-none');
+    }
+
+    function fmtBytes(b) {
+        if (!b && b !== 0) return '-';
+        b = +b;
+        if (b < 1024) return b + ' B';
+        if (b < 1048576) return (b / 1024).toFixed(1) + ' KB';
+        if (b < 1073741824) return (b / 1048576).toFixed(1) + ' MB';
+        return (b / 1073741824).toFixed(2) + ' GB';
+    }
+
+    function fmtDuration(sec) {
+        sec = Math.max(0, parseInt(sec, 10) || 0);
+        var h = Math.floor(sec / 3600);
+        var m = Math.floor((sec % 3600) / 60);
+        var s = sec % 60;
+        if (h > 0) return h + ' 小时 ' + m + ' 分';
+        if (m > 0) return m + ' 分 ' + s + ' 秒';
+        return s + ' 秒';
+    }
+
+    function isOnline(status) {
+        return status === 3 || status === 5;
+    }
+
+    /* 限速值单位为 bytes/s（0 = 不限速） */
+    function fmtMbps(v) {
+        v = Number(v);
+        if (!isFinite(v) || v <= 0) return '不限速';
+        var mbps = v * 8 / 1000000;
+        return (mbps >= 100 ? Math.round(mbps) : mbps.toFixed(mbps >= 10 ? 1 : 2)) + ' Mbps';
+    }
+
+    function detailRow(label, value) {
+        return '<dt class="col-5 text-muted small">' + label + '</dt>' +
+            '<dd class="col-7 small mb-1">' + value + '</dd>';
+    }
+
+    function renderEmpty(text) {
+        el.userTbody.innerHTML = '<tr><td colspan="7" class="text-center text-muted small py-3">' +
+            esc(text) + '</td></tr>';
+    }
+
+    function render() {
+        var pages = Math.max(1, Math.ceil(state.total / state.pageSize));
+        var visibleCount = 0;
+
+        el.pageInfo.textContent = '第 ' + state.page + ' / ' + pages + ' 页 · 总会话 ' + state.total;
+        el.prevBtn.disabled = state.page <= 1;
+        el.nextBtn.disabled = state.page >= pages;
+
+        /* 保留 idx 与 state.users 对齐，详情/下线按钮按 idx 取数据 */
+        var rows = state.users.map(function (u, idx) {
+            var stN = Number(u.status);
+            if (!el.showAllChk.checked && !isOnline(stN)) return '';
+            visibleCount++;
+
+            var st = STATUS[stN] || { text: '未知(' + esc(u.status) + ')', cls: 'bg-secondary' };
+            var canDrop = isOnline(stN) && !!u.session_id;
+
+            return '<tr>' +
+                '<td>' + (esc(u.username) || '<span class="text-muted">—</span>') + '</td>' +
+                '<td><span class="badge ' + st.cls + '">' + esc(st.text) + '</span></td>' +
+                '<td>' + esc(u.ip || '-') + '</td>' +
+                '<td class="text-muted">' + esc(u.mac || '-') + '</td>' +
+                '<td>' + fmtDuration(u.session_time) + '</td>' +
+                '<td class="text-end">' + fmtBytes(u.in_bytes) + ' / ' + fmtBytes(u.out_bytes) + '</td>' +
+                '<td class="text-end text-nowrap">' +
+                    '<button class="btn btn-outline-secondary btn-sm me-1" data-detail="' + idx + '">详情</button>' +
+                    '<button class="btn btn-outline-danger btn-sm" data-drop="' + idx + '"' +
+                        (canDrop ? '' : ' disabled title="仅在线会话可强制下线"') + '>下线</button>' +
+                '</td>' +
+                '</tr>';
+        }).join('');
+
+        if (el.showAllChk.checked)
+            el.userCountBadge.textContent = '全部 ' + state.total + ' · 已认证 ' + state.authed;
+        else
+            el.userCountBadge.textContent = '本页在线 ' + visibleCount + ' · 已认证 ' + state.authed + ' · 总会话 ' + state.total;
+
+        if (!visibleCount) {
+            if (!state.total) renderEmpty('当前没有在线用户');
+            else if (!el.showAllChk.checked) renderEmpty('本页无在线用户（总会话 ' + state.total + ' 条，可勾选「显示全部状态」查看）');
+            else renderEmpty('本页无用户');
+            return;
+        }
+
+        el.userTbody.innerHTML = rows;
+    }
+
+    async function loadUsers() {
+        if (state.busy) return;
+        state.busy = true;
+
+        try {
+            var d = await API.call('webauthd.session', 'list_users', {
+                page: state.page,
+                page_size: state.pageSize
+            });
+
+            if (d && d.code !== undefined && Number(d.code) !== 0)
+                throw new Error(d.msg || ('接口返回 code ' + d.code));
+
+            var total = Number(d.total) || 0;
+            var page = Number(d.page) || state.page;
+            var size = Number(d.page_size) || state.pageSize;
+            var pages = Math.max(1, Math.ceil(total / size));
+
+            if (page > pages) {
+                state.page = pages;
+                state.busy = false;
+                return loadUsers();
+            }
+
+            state.page = page;
+            state.pageSize = size;
+            state.total = total;
+            state.authed = Number(d.authed_users) || 0;
+            state.users = d.users || [];
+
+            showErr('');
+            el.updatedAt.textContent = new Date().toLocaleTimeString('zh-CN', { hour12: false });
+            render();
+        } catch (e) {
+            state.users = [];
+            state.total = 0;
+            state.authed = 0;
+            showErr('在线用户读取失败：' + (e && e.message ? e.message : e) +
+                    '。请确认 WEBAUTHD 已启用且 webauthd.session 对象已注册。');
+            el.userCountBadge.textContent = '不可用';
+            el.pageInfo.textContent = '-';
+            el.prevBtn.disabled = true;
+            el.nextBtn.disabled = true;
+            renderEmpty('无法读取在线用户');
+        } finally {
+            state.busy = false;
+        }
+    }
+
+    function showDetail(u) {
+        if (!u) return;
+
+        var stN = Number(u.status);
+        var st = STATUS[stN] || { text: '未知(' + u.status + ')', cls: 'bg-secondary' };
+        var total = (Number(u.in_bytes) || 0) + (Number(u.out_bytes) || 0);
+        var quota = Number(u.quota_bytes) || 0;
+
+        var html = '';
+        html += detailRow('用户名', u.username ? esc(u.username) : '-');
+        html += detailRow('状态', '<span class="badge ' + st.cls + '">' + esc(st.text) + '</span>');
+        html += detailRow('IP 地址', '<span class="font-monospace">' + esc(u.ip || '-') + '</span>');
+        html += detailRow('MAC 地址', '<span class="font-monospace">' + esc(u.mac || '-') + '</span>');
+        html += detailRow('会话 ID', '<code class="small">' + esc(u.session_id || '-') + '</code>');
+        html += detailRow('已在线时长', esc(fmtDuration(u.session_time)));
+        html += detailRow('限速（入 / 下行）', esc(fmtMbps(u.in_rate)));
+        html += detailRow('限速（出 / 上行）', esc(fmtMbps(u.out_rate)));
+        html += detailRow('累计流量（入）', esc(fmtBytes(u.in_bytes)));
+        html += detailRow('累计流量（出）', esc(fmtBytes(u.out_bytes)));
+        html += detailRow('当前会话流量', esc(fmtBytes(total)));
+        html += detailRow('流量配额', quota > 0 ? esc(fmtBytes(quota)) : '不限');
+        if (quota > 0)
+            html += detailRow('剩余流量', esc(fmtBytes(Math.max(0, quota - total))));
+
+        el.detailBody.innerHTML = html;
+        detailModal.show();
+    }
+
+    function openDrop(u) {
+        if (!u) return;
+        state.dropping = u;
+        el.dropWho.textContent = u.username || u.ip || '-';
+        el.dropIp.textContent = u.ip || '-';
+        dropModal.show();
+    }
+
+    async function confirmDrop() {
+        if (!state.dropping || !state.dropping.session_id) return;
+
+        var u = state.dropping;
+        el.dropOkBtn.disabled = true;
+
+        try {
+            var r = await API.call('webauthd.session', 'drop_user', { session_id: u.session_id });
+            if (r && r.code !== undefined && Number(r.code) !== 0)
+                throw new Error(r.msg || ('接口返回 code ' + r.code));
+
+            dropModal.hide();
+            state.dropping = null;
+            window.notify('已受理强制下线，稍后自动刷新', 'success');
+            await loadUsers();
+        } catch (e) {
+            window.notify('下线失败：' + esc(e && e.message ? e.message : e), 'danger');
+        } finally {
+            el.dropOkBtn.disabled = false;
+        }
+    }
+
+    function setAutoRefresh(on) {
+        if (state.timer) { clearInterval(state.timer); state.timer = null; }
+        if (on) state.timer = setInterval(loadUsers, 5000);
+    }
+
+    function bind() {
+        el.refreshBtn.addEventListener('click', loadUsers);
+
+        el.userTbody.addEventListener('click', function (ev) {
+            var btn = ev.target.closest('[data-detail]');
+            if (btn) {
+                showDetail(state.users[Number(btn.getAttribute('data-detail'))]);
+                return;
+            }
+
+            btn = ev.target.closest('[data-drop]');
+            if (btn && !btn.disabled)
+                openDrop(state.users[Number(btn.getAttribute('data-drop'))]);
+        });
+
+        el.dropOkBtn.addEventListener('click', confirmDrop);
+
+        el.autoRefreshChk.addEventListener('change', function () {
+            setAutoRefresh(this.checked);
+        });
+
+        el.showAllChk.addEventListener('change', render);
+
+        el.pageSizeSel.addEventListener('change', function () {
+            state.pageSize = Number(this.value) || 20;
+            state.page = 1;
+            loadUsers();
+        });
+
+        el.prevBtn.addEventListener('click', function () {
+            if (state.page > 1) { state.page--; loadUsers(); }
+        });
+
+        el.nextBtn.addEventListener('click', function () {
+            var pages = Math.max(1, Math.ceil(state.total / state.pageSize));
+            if (state.page < pages) { state.page++; loadUsers(); }
+        });
+    }
+
+    async function init() {
+        if (!(await API.guard())) return;
+        await Layout.mount('portal-users.html');
+
+        dropModal = bootstrap.Modal.getOrCreateInstance(document.getElementById('dropModal'));
+        detailModal = bootstrap.Modal.getOrCreateInstance(document.getElementById('detailModal'));
+
+        bind();
+
+        if (Layout.webauthdEnabled === false) {
+            el.disabledBox.textContent = 'WEBAUTHD 未启用，当前无法查看在线用户。请先在 WEBAUTHD 中启用服务。';
+            el.disabledBox.classList.remove('d-none');
+            el.userCountBadge.textContent = '未启用';
+            renderEmpty('WEBAUTHD 未启用');
+            el.autoRefreshChk.checked = false;
+            setAutoRefresh(false);
+            return;
+        }
+
+        await loadUsers();
+        setAutoRefresh(el.autoRefreshChk.checked);
+    }
+
+    init();
+})();
+</script>
+</body>
+</html>
